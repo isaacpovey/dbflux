@@ -462,7 +462,7 @@ impl ConnectionManagerWindow {
             ConnectionProfile::new_with_driver(name, kind, driver_id, config)
         };
 
-        profile.save_password = self.form.form_save_password;
+        profile.save_password = self.form.form_save_password && !profile.config.uses_aws_iam();
         profile.environment = self.form.environment;
         profile.navigator_view = self.form.navigator_view;
         profile.show_all_databases = self.form.show_all_databases;

@@ -476,3 +476,36 @@ switches between them.
 - [Settings & Hooks](SETTINGS.md) — managing SSH/proxy/auth profiles and hooks.
 - [Data & Privacy](../PRIVACY.md#your-data-on-this-machine) — where credentials and data are stored.
 - [RPC Services](RPC_SERVICES_CONFIG.md) — external drivers and auth providers.
+
+## AWS IAM database authentication
+
+In the connection form, enable **Use URI** and select direct access. Use a database
+user or role that the server administrator has authorized for IAM authentication.
+Keep the password field empty.
+
+### PostgreSQL on Amazon RDS
+
+```text
+postgresql://db_reader@instance.example.us-east-1.rds.amazonaws.com:5432/app?dbfluxAuth=rds-iam&awsProfile=work&awsRegion=us-east-1&sslrootcert=/path/to/rds-ca-bundle.pem
+```
+
+The built-in driver runs the AWS CLI's `rds generate-db-auth-token` when it
+opens a connection and supplies the result in memory. Install AWS CLI v2 and
+authenticate your AWS profile first. The hostname, port and username in the URI
+are used for both signing and connecting. The driver always verifies the
+server certificate and hostname. Use the actual RDS endpoint and an appropriate
+trusted CA. The optional `awsProfile` and `awsRegion` override the AWS CLI
+defaults. Percent-encode special characters in usernames and CA paths.
+
+### MongoDB with MONGODB-AWS
+
+```text
+mongodb+srv://cluster.example.mongodb.net/app?authMechanism=MONGODB-AWS&authSource=%24external
+```
+
+Use a deployment configured for MONGODB-AWS. The native MongoDB driver uses
+the AWS SDK credential chain. For a named profile, launch DBFlux with
+`AWS_PROFILE=work` in its environment. SRV connections enable TLS by default.
+For a standard `mongodb://` URI, include `tls=true` and, when needed,
+`tlsCAFile=/path/to/ca.pem`. Keep AWS access keys and session tokens out of
+the URI. Both IAM connection types currently support direct access only.

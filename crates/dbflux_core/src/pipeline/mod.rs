@@ -262,6 +262,11 @@ pub async fn run_pipeline(
 
     // --- Stage 3: Open access ---
 
+    if resolved_profile.config.uses_aws_iam() {
+        resolved_profile
+            .require_direct_aws_iam_access()
+            .map_err(PipelineError::access)?;
+    }
     let access_kind = resolved_profile
         .access_kind
         .clone()

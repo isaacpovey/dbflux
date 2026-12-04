@@ -3579,6 +3579,7 @@ dependencies = [
  "ryu",
  "serde_json",
  "tokio",
+ "url",
  "urlencoding",
  "uuid",
 ]
@@ -8503,9 +8504,13 @@ version = "3.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ea2d64bd31b98421057b171d28cf4b342d39a925fa49bc5d52dea74a1810965"
 dependencies = [
+ "aws-config",
+ "aws-credential-types",
+ "aws-sigv4",
  "base64 0.22.1",
  "bitflags 2.13.2",
  "bson",
+ "chrono",
  "derive-where",
  "futures-core",
  "futures-io",
@@ -8515,6 +8520,7 @@ dependencies = [
  "hickory-proto",
  "hickory-resolver",
  "hmac 0.13.0",
+ "http 1.4.0",
  "macro_magic",
  "md-5 0.11.0",
  "mongocrypt",

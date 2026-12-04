@@ -732,6 +732,25 @@ impl DbDriver for PostgresDriver {
         let password = password.map(|value| value.expose_secret());
         let ssh_secret = ssh_secret.map(|value| value.expose_secret());
 
+        if profile.config.uses_aws_iam() {
+            profile.require_direct_aws_iam_access()?;
+            let endpoint = crate::rds_iam::Endpoint::parse(config.uri.as_deref().unwrap_or(""))?;
+            let token = endpoint.generate_token()?;
+            return self.connect_direct(&PostgresConnectParams {
+                host: &endpoint.host,
+                port: endpoint.port,
+                user: &endpoint.user,
+                password: Some(token.expose_secret()),
+                database: if config.database.is_empty() {
+                    &endpoint.database
+                } else {
+                    &config.database
+                },
+                ssl_mode: "verify-full",
+                tls_files: &PgTlsFiles::new(endpoint.root_cert.as_deref(), None, None),
+            });
+        }
+
         if config.use_uri {
             return self.connect_with_uri(config.uri.as_deref().unwrap_or(""), password);
         }
@@ -799,7 +818,7 @@ impl DbDriver for PostgresDriver {
                 ));
             }
 
-            return Ok(DbConfig::Postgres {
+            let config = DbConfig::Postgres {
                 use_uri: true,
                 uri,
                 host: String::new(),
@@ -812,7 +831,13 @@ impl DbDriver for PostgresDriver {
                 ssl_client_key_path: None,
                 ssh_tunnel: None,
                 ssh_tunnel_profile_id: None,
-            });
+            };
+            if config.uses_aws_iam()
+                && let Some(uri) = values.get("uri")
+            {
+                crate::rds_iam::Endpoint::parse(uri)?;
+            }
+            return Ok(config);
         }
 
         let host = values

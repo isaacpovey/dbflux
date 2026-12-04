@@ -149,7 +149,7 @@ impl SecretManager {
         profile: &ConnectionProfile,
         password: &SecretString,
     ) -> Result<(), crate::DbError> {
-        if !profile.save_password {
+        if !profile.save_password || profile.config.uses_aws_iam() {
             return Ok(());
         }
 
@@ -186,6 +186,9 @@ impl SecretManager {
         &self,
         profile: &ConnectionProfile,
     ) -> Result<Option<SecretString>, crate::DbError> {
+        if profile.config.uses_aws_iam() {
+            return Ok(None);
+        }
         let store = self.store_read();
 
         if !store.is_available() {

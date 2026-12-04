@@ -665,6 +665,32 @@ pub enum DbConfig {
 }
 
 impl DbConfig {
+    pub fn uses_aws_iam(&self) -> bool {
+        let (uri, option, mechanism) = match self {
+            Self::Postgres {
+                use_uri: true,
+                uri: Some(uri),
+                ..
+            } => (uri, "dbfluxAuth", "rds-iam"),
+            Self::MongoDB {
+                use_uri: true,
+                uri: Some(uri),
+                ..
+            } => (uri, "authMechanism", "MONGODB-AWS"),
+            _ => return false,
+        };
+        uri.split_once('?').is_some_and(|(_, query)| {
+            query
+                .split('&')
+                .filter_map(|pair| pair.split_once('='))
+                .any(|(key, value)| {
+                    key.eq_ignore_ascii_case(option)
+                        && urlencoding::decode(value)
+                            .is_ok_and(|v| v.eq_ignore_ascii_case(mechanism))
+                })
+        })
+    }
+
     /// Returns the base database kind for this config.
     ///
     /// Note: For MySQL configs, this always returns `DbKind::MySQL`.
@@ -1646,6 +1672,20 @@ fn default_show_all_databases() -> bool {
 }
 
 impl ConnectionProfile {
+    /// The URI owns the TLS and signing hostname. A rewritten loopback destination
+    /// cannot be used until the tunnel transport preserves that identity.
+    pub fn require_direct_aws_iam_access(&self) -> Result<(), crate::DbError> {
+        if self.config.has_ssh_tunnel()
+            || self.proxy_profile_id.is_some()
+            || !matches!(self.access_kind, None | Some(AccessKind::Direct))
+        {
+            return Err(crate::DbError::InvalidProfile(
+                "AWS IAM URI connections require direct access.".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn new(name: impl Into<String>, config: DbConfig) -> Self {
         let kind = config.kind();
         Self {
@@ -1838,7 +1878,10 @@ impl ConnectionProfile {
     /// value source (environment, secret manager, parameter store, auth
     /// session field, stored literal) supplies it.
     pub fn requires_password_prompt(&self, driver_requires_password: bool) -> bool {
-        driver_requires_password && !self.save_password && !self.value_refs.contains_key("password")
+        driver_requires_password
+            && !self.config.uses_aws_iam()
+            && !self.save_password
+            && !self.value_refs.contains_key("password")
     }
 
     /// Returns true if this profile uses the new connect pipeline
@@ -2596,6 +2639,19 @@ mod tests {
         let mut profile = ConnectionProfile::new("pg", DbConfig::default_postgres());
         profile.save_password = false;
         profile
+    }
+
+    #[test]
+    fn iam_uri_skips_the_password_prompt_and_requires_direct_access() {
+        let mut profile = unsaved_password_profile();
+        if let DbConfig::Postgres { use_uri, uri, .. } = &mut profile.config {
+            *use_uri = true;
+            *uri = Some("postgres://reader@host/db?dbfluxAuth=rds-iam".into());
+        }
+        assert!(!profile.requires_password_prompt(true));
+        assert!(profile.require_direct_aws_iam_access().is_ok());
+        profile.proxy_profile_id = Some(uuid::Uuid::new_v4());
+        assert!(profile.require_direct_aws_iam_access().is_err());
     }
 
     #[test]

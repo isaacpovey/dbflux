@@ -23,6 +23,7 @@ postgres-native-tls = "0.5"
 ryu = "1"
 serde_json = { workspace = true }
 urlencoding = "2"
+url = "2"
 uuid = { workspace = true }
 
 [dev-dependencies]

@@ -375,7 +375,7 @@ impl DbDriver for MongoDriver {
             return Err(DbError::InvalidProfile("Host is required".to_string()));
         }
 
-        Ok(DbConfig::MongoDB {
+        let config = DbConfig::MongoDB {
             use_uri,
             uri,
             host,
@@ -389,7 +389,13 @@ impl DbDriver for MongoDriver {
             ssl_client_key_path: None,
             ssh_tunnel: None,
             ssh_tunnel_profile_id: None,
-        })
+        };
+        if config.uses_aws_iam()
+            && let Some(uri) = values.get("uri")
+        {
+            validate_aws_iam_uri(uri)?;
+        }
+        Ok(config)
     }
 
     fn extract_values(&self, config: &DbConfig) -> FormValues {
@@ -548,6 +554,12 @@ impl DbDriver for MongoDriver {
         let config = extract_mongodb_config(&profile.config)?;
         let schema_settings = Self::schema_settings(profile);
 
+        if profile.config.uses_aws_iam() {
+            profile.require_direct_aws_iam_access()?;
+            let uri = config.uri.as_deref().unwrap_or("");
+            validate_aws_iam_uri(uri)?;
+            return self.connect_with_uri(uri, None, None, config.database, schema_settings);
+        }
         let password = password.map(|value| value.expose_secret());
         let ssh_secret = ssh_secret.map(|value| value.expose_secret());
 
@@ -1214,6 +1226,40 @@ fn inject_credentials_into_uri(
         urlencoding::encode(password.unwrap_or("")),
         rest
     )
+}
+
+fn validate_aws_iam_uri(uri: &str) -> Result<(), DbError> {
+    use mongodb::options::{AuthMechanism, ConnectionString, Tls};
+
+    // ConnectionString parses SRV URIs locally. Saving a profile must not resolve DNS.
+    let parsed = ConnectionString::parse(uri)
+        .map_err(|_| DbError::InvalidProfile("Invalid MongoDB IAM connection URI.".into()))?;
+    let credential = parsed
+        .credential
+        .as_ref()
+        .ok_or_else(|| DbError::InvalidProfile("Expected MONGODB-AWS credentials.".into()))?;
+    if credential.mechanism != Some(AuthMechanism::MongoDbAws)
+        || credential.username.is_some()
+        || credential.password.is_some()
+        || credential.mechanism_properties.is_some()
+        || credential
+            .source
+            .as_deref()
+            .is_some_and(|source| source != "$external")
+    {
+        return Err(DbError::InvalidProfile("Use MONGODB-AWS with your AWS profile and $external. Remove embedded credentials and mechanism properties.".into()));
+    }
+    let verified = match &parsed.tls {
+        Some(Tls::Enabled(options)) => options.allow_invalid_certificates != Some(true),
+        None => uri.starts_with("mongodb+srv://"),
+        _ => false,
+    };
+    if !verified {
+        return Err(DbError::InvalidProfile(
+            "MongoDB IAM requires TLS with server certificate verification.".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Fills in a default `appName` when the URI did not already set one via `appName=`,
@@ -5287,6 +5333,28 @@ mod tests {
             Some("pw"),
         );
         assert_eq!(untouched, "mongodb://existing:creds@localhost:27017/admin");
+    }
+
+    #[test]
+    fn aws_iam_uri_accepts_verified_tls_and_rejects_embedded_secrets() {
+        let uri = "mongodb://host/db?authMechanism=MONGODB-AWS&authSource=%24external";
+        assert!(validate_aws_iam_uri(&format!("{uri}&tls=true")).is_ok());
+        assert!(
+            validate_aws_iam_uri("mongodb+srv://cluster.example.com/?authMechanism=MONGODB-AWS")
+                .is_ok()
+        );
+        for suffix in [
+            "",
+            "&tls=false",
+            "&tls=true&tlsInsecure=true",
+            "&tls=true&authMechanismProperties=AWS_SESSION_TOKEN:secret",
+        ] {
+            assert!(validate_aws_iam_uri(&format!("{uri}{suffix}")).is_err());
+        }
+        assert!(
+            validate_aws_iam_uri("mongodb://id:secret@host/db?authMechanism=MONGODB-AWS&tls=true")
+                .is_err()
+        );
     }
 
     #[test]

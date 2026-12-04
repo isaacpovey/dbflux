@@ -13,6 +13,7 @@ pub mod driver;
 mod facets;
 pub mod instance_catalog;
 mod plan;
+mod rds_iam;
 mod table_views;
 mod tls;
 mod vector;

@@ -2835,6 +2835,14 @@ impl ConnectProfileParams {
             );
         }
 
+        if self.profile.config.uses_aws_iam() {
+            self.profile
+                .require_direct_aws_iam_access()
+                .map_err(|error| error.to_string())?;
+            if self.proxy.is_some() {
+                return Err("AWS IAM URI connections require direct access.".into());
+            }
+        }
         let password = self.get_password()?;
 
         let mut profile = self.profile;
@@ -2897,6 +2905,10 @@ impl ConnectProfileParams {
     /// password would surface as a misleading authentication error, or reach
     /// the database as another identity through a default credential chain.
     fn get_password(&self) -> Result<Option<SecretString>, String> {
+        if self.profile.config.uses_aws_iam() {
+            return Ok(None);
+        }
+
         if let Some(password) = &self.password_override {
             return Ok(Some(password.clone()));
         }
